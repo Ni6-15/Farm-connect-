@@ -1,0 +1,816 @@
+import { useState, useEffect, useRef } from "react";
+
+const OWM_KEY = "452e5602ce2b214a272bb47ed04a50e6";
+
+const STATE_CITIES = {
+  "Abia":"Umuahia","Adamawa":"Yola","Akwa Ibom":"Uyo","Anambra":"Awka",
+  "Bauchi":"Bauchi","Bayelsa":"Yenagoa","Benue":"Makurdi","Borno":"Maiduguri",
+  "Cross River":"Calabar","Delta":"Asaba","Ebonyi":"Abakaliki","Edo":"Benin City",
+  "Ekiti":"Ado Ekiti","Enugu":"Enugu","FCT":"Abuja","Gombe":"Gombe",
+  "Imo":"Owerri","Jigawa":"Dutse","Kaduna":"Kaduna","Kano":"Kano",
+  "Katsina":"Katsina","Kebbi":"Birnin Kebbi","Kogi":"Lokoja","Kwara":"Ilorin",
+  "Lagos":"Lagos","Nasarawa":"Lafia","Niger":"Minna","Ogun":"Abeokuta",
+  "Ondo":"Akure","Osun":"Osogbo","Oyo":"Ibadan","Plateau":"Jos",
+  "Rivers":"Port Harcourt","Sokoto":"Sokoto","Taraba":"Jalingo",
+  "Yobe":"Damaturu","Zamfara":"Gusau",
+};
+const STATES = Object.keys(STATE_CITIES);
+
+const LGA_MAP = {
+  Lagos:["Ikeja","Surulere","Lagos Island","Eti-Osa","Alimosho","Kosofe","Mushin","Ojo","Lekki","Victoria Island"],
+  FCT:["Abuja Municipal","Gwagwalada","Kuje","Bwari","Kwali","Abaji"],
+  Kano:["Kano Municipal","Fagge","Dala","Gwale","Nasarawa","Tarauni","Ungogo"],
+  Rivers:["Port Harcourt","Obio-Akpor","Eleme","Tai","Gokana","Khana"],
+  Anambra:["Awka South","Onitsha North","Nnewi North","Aguata","Ihiala","Ekwusigo"],
+  Oyo:["Ibadan North","Ibadan South-West","Ogbomosho North","Oyo East","Akinyele"],
+  Enugu:["Enugu North","Enugu South","Igbo-Eze North","Udenu","Oji River"],
+  Kaduna:["Kaduna North","Kaduna South","Zaria","Kafanchan","Igabi"],
+  Delta:["Warri South","Uvwie","Ethiope East","Oshimili South","Sapele"],
+  Edo:["Oredo","Egor","Ikpoba-Okha","Orhionmwon","Ovia North-East"],
+  Benue:["Makurdi","Gboko","Otukpo","Katsina-Ala","Logo"],
+  Ogun:["Abeokuta South","Ifo","Sagamu","Ijebu Ode","Ewekoro"],
+};
+
+function formatFullDate(d) {
+  return d.toLocaleDateString("en-NG",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+}
+function formatShort(d) {
+  return d.toLocaleDateString("en-NG",{weekday:"short",day:"numeric"});
+}
+
+function parseCurrentWeather(data) {
+  const temp = Math.round(data.main.temp);
+  const humid = data.main.humidity;
+  const wind = Math.round(data.wind.speed * 3.6);
+  const rainMM = (data.rain?.["1h"] || data.rain?.["3h"] || 0);
+  const feelsLike = Math.round(data.main.feels_like);
+  const visibility = Math.round((data.visibility||10000)/1000);
+  const desc = data.weather[0].main;
+  const clouds = data.clouds?.all || 0;
+  let condition, emoji;
+  if (desc==="Thunderstorm"){condition="Thunderstorms";emoji="⛈️";}
+  else if (desc==="Drizzle"){condition="Light Showers";emoji="🌦️";}
+  else if (desc==="Rain"){condition=rainMM>10?"Heavy Rain":"Light Showers";emoji=rainMM>10?"🌧️":"🌦️";}
+  else if (desc==="Clear"){condition="Sunny & Clear";emoji="☀️";}
+  else if (desc==="Clouds"){condition=clouds>70?"Overcast":"Partly Cloudy";emoji=clouds>70?"☁️":"⛅";}
+  else {condition=data.weather[0].description;emoji="🌤️";}
+  const farmingStatus=rainMM>20?"⛔ STAY OFF FARM":rainMM>5?"⚠️ CAUTION":temp>38?"🟡 HIGH HEAT":"🟢 GOOD FOR FARMING";
+  const farmingColor=rainMM>20?"#C62828":rainMM>5?"#F9A825":temp>38?"#EF6C00":"#2E7D32";
+  return {temp,tempLow:Math.round(data.main.temp_min),humid,wind,rainMM,feelsLike,visibility,condition,emoji,farmingStatus,farmingColor,uvIndex:temp>35?"Very High":temp>30?"High":"Moderate",date:new Date()};
+}
+
+function parseForecast(data) {
+  const dayMap = {};
+  data.list.forEach(item => {
+    const d = new Date(item.dt*1000);
+    const key = d.toDateString();
+    if (!dayMap[key]) dayMap[key]={date:d,items:[]};
+    dayMap[key].items.push(item);
+  });
+  return Object.values(dayMap).slice(0,7).map(({date,items})=>{
+    const temps=items.map(i=>i.main.temp);
+    const temp=Math.round(Math.max(...temps));
+    const tempLow=Math.round(Math.min(...temps));
+    const humid=Math.round(items.reduce((s,i)=>s+i.main.humidity,0)/items.length);
+    const wind=Math.round(items.reduce((s,i)=>s+i.wind.speed,0)/items.length*3.6);
+    const rainMM=items.reduce((s,i)=>s+(i.rain?.["3h"]||0),0);
+    const desc=items[Math.floor(items.length/2)].weather[0].main;
+    let condition,emoji;
+    if(desc==="Thunderstorm"){condition="Thunderstorms";emoji="⛈️";}
+    else if(desc==="Rain"||desc==="Drizzle"){condition=rainMM>15?"Heavy Rain":"Light Showers";emoji=rainMM>15?"🌧️":"🌦️";}
+    else if(desc==="Clear"){condition="Sunny & Clear";emoji="☀️";}
+    else if(desc==="Clouds"){condition="Partly Cloudy";emoji="⛅";}
+    else {condition=desc;emoji="🌤️";}
+    const farmingStatus=rainMM>20?"⛔ STAY OFF FARM":rainMM>5?"⚠️ CAUTION":temp>38?"🟡 HIGH HEAT":"🟢 GOOD FOR FARMING";
+    const farmingColor=rainMM>20?"#C62828":rainMM>5?"#F9A825":temp>38?"#EF6C00":"#2E7D32";
+    return {date,temp,tempLow,humid,wind,rainMM,condition,emoji,farmingStatus,farmingColor,feelsLike:temp+2,visibility:rainMM>20?3:8,uvIndex:temp>35?"Very High":temp>30?"High":"Moderate"};
+  });
+}
+
+// Fallback simulated weather (when API is loading or fails)
+function simWeather(stateName, offsetDays=0) {
+  const d=new Date(); d.setDate(d.getDate()+offsetDays);
+  const seed=d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate()+(stateName.charCodeAt(0)*7)+((stateName.charCodeAt(1)||3)*13);
+  const rng=(n)=>((seed*(n+1)*2654435761)>>>0)%100;
+  const bases={Lagos:{b:30,h:85},Kano:{b:38,h:22},Benue:{b:29,h:72},Jos:{b:24,h:60},Kebbi:{b:40,h:15},Anambra:{b:31,h:74},Rivers:{b:31,h:88},Abuja:{b:33,h:55},Oyo:{b:32,h:70},Enugu:{b:30,h:68},Kaduna:{b:34,h:45},Sokoto:{b:41,h:12}};
+  const city=STATE_CITIES[stateName]||stateName;
+  const cfg=bases[stateName]||bases[city]||{b:32,h:65};
+  const temp=cfg.b+((rng(1)%7)-3);
+  const rainChance=rng(2);
+  const humid=Math.min(99,cfg.h+(rng(3)%15)-7);
+  const wind=5+(rng(4)%20);
+  let condition,emoji,rainMM;
+  if(rainChance<20){condition="Sunny & Clear";emoji="☀️";rainMM=0;}
+  else if(rainChance<40){condition="Partly Cloudy";emoji="⛅";rainMM=0;}
+  else if(rainChance<55){condition="Overcast";emoji="☁️";rainMM=2;}
+  else if(rainChance<70){condition="Light Showers";emoji="🌦️";rainMM=8;}
+  else if(rainChance<85){condition="Heavy Rain";emoji="🌧️";rainMM=35;}
+  else{condition="Thunderstorms";emoji="⛈️";rainMM=55;}
+  const farmingStatus=rainMM>20?"⛔ STAY OFF FARM":rainMM>5?"⚠️ CAUTION":temp>38?"🟡 HIGH HEAT":"🟢 GOOD FOR FARMING";
+  const farmingColor=rainMM>20?"#C62828":rainMM>5?"#F9A825":temp>38?"#EF6C00":"#2E7D32";
+  return {temp,tempLow:temp-7,humid,wind,rainMM,feelsLike:temp+Math.round(humid/20),condition,emoji,farmingStatus,farmingColor,visibility:rainMM>20?3:8,uvIndex:temp>35?"Very High":temp>30?"High":"Moderate",date:d};
+}
+
+function getCropAdvice(w) {
+  const {rainMM,temp,wind,humid}=w; const a=[];
+  if(rainMM>20){
+    a.push({icon:"⛔",title:"Stay Off Farm Today",text:`${rainMM}mm rain expected — risk of waterlogging. Harvest ripe produce NOW and clear drainage channels.`,color:"#FFEBEE"});
+    a.push({icon:"🏠",title:"Protect Stored Crops",text:"Move harvested crops to dry storage. Check roof drainage on your storage facility.",color:"#FFF3E0"});
+  } else if(rainMM>3){
+    a.push({icon:"✅",title:"Good Planting Window",text:"Light rain creates perfect soil moisture. Ideal for planting maize, cassava, and leafy vegetables.",color:"#E8F5E9"});
+    a.push({icon:"⚠️",title:"Hold Off on Pesticides",text:"Rain will wash away sprays. Wait for dry conditions before any chemical application.",color:"#FFF9C4"});
+  } else if(temp>38){
+    a.push({icon:"💧",title:"Irrigate Early & Late",text:`Extreme heat at ${temp}°C. Water crops 6–8am and 5–7pm only. Midday watering burns roots.`,color:"#E3F2FD"});
+    a.push({icon:"🌿",title:"Shade Young Seedlings",text:"Temperatures above 38°C can kill seedlings. Use shade netting or palm fronds for protection.",color:"#F3E5F5"});
+  } else {
+    a.push({icon:"✅",title:"Great Farming Conditions",text:`Clear skies and ${temp}°C — ideal for spraying, harvesting, and field work. Best hours: 7am–11am.`,color:"#E8F5E9"});
+    a.push({icon:"🌱",title:"Apply Fertilizer Now",text:"Good temperature and dry conditions. Apply fertilizer today for maximum soil absorption.",color:"#F1F8E9"});
+  }
+  if(wind>20) a.push({icon:"💨",title:"High Wind Warning",text:`Wind at ${wind} km/h — do NOT spray pesticides. Drift wastes chemicals and harms crops.`,color:"#FFF3E0"});
+  if(humid>80) a.push({icon:"🍄",title:"Fungal Disease Risk",text:`High humidity (${humid}%) creates conditions for fungal diseases. Inspect tomatoes and peppers for blight.`,color:"#FCE4EC"});
+  return a;
+}
+
+function getCropTable(weekW) {
+  const crops=[
+    {name:"Maize 🌽",needsRain:true,heatTolerant:true,fungalSensitive:false},
+    {name:"Tomatoes 🍅",needsRain:false,heatTolerant:false,fungalSensitive:true},
+    {name:"Cassava 🍠",needsRain:true,heatTolerant:true,fungalSensitive:false},
+    {name:"Pepper 🌶️",needsRain:false,heatTolerant:false,fungalSensitive:true},
+    {name:"Rice 🍚",needsRain:true,heatTolerant:false,fungalSensitive:false},
+    {name:"Yam 🥔",needsRain:false,heatTolerant:true,fungalSensitive:false},
+  ];
+  const today=weekW[0];
+  return crops.map(crop=>{
+    let status,reason,statusColor;
+    const bi=weekW.findIndex(w=>crop.needsRain?(w.rainMM>3&&w.rainMM<20):crop.fungalSensitive?(w.rainMM===0&&w.humid<75):(w.rainMM===0&&w.temp<38));
+    const bestDay=bi>=0?formatShort(weekW[bi].date):"Next week";
+    if(crop.fungalSensitive&&today.humid>80){status="⛔ NO";reason="Too humid — disease risk";statusColor="#FFEBEE";}
+    else if(crop.needsRain&&today.rainMM>3&&today.rainMM<25){status="✅ YES";reason="Rain = natural irrigation";statusColor="#E8F5E9";}
+    else if(!crop.needsRain&&today.rainMM>20){status="⚠️ WAIT";reason="Too much rain";statusColor="#FFF9C4";}
+    else if(today.temp>38&&!crop.heatTolerant){status="⚠️ WAIT";reason="Too hot";statusColor="#FFF9C4";}
+    else{status="✅ YES";reason="Good conditions";statusColor="#E8F5E9";}
+    return{...crop,status,reason,statusColor,bestDay};
+  });
+}
+
+const store={get:(k)=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{}}};
+const weatherCache={};
+
+async function fetchWeather(state) {
+  const city=STATE_CITIES[state]||state;
+  const cacheKey=`${city}_${new Date().toDateString()}`;
+  if(weatherCache[cacheKey]) return weatherCache[cacheKey];
+  try {
+    const [cr,fr]=await Promise.all([
+      fetch(`https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)},NG&appid=${OWM_KEY}&units=metric`),
+      fetch(`https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(city)},NG&appid=${OWM_KEY}&units=metric`),
+    ]);
+    if(!cr.ok||!fr.ok) throw new Error("API error");
+    const cd=await cr.json(); const fd=await fr.json();
+    const result={current:parseCurrentWeather(cd),forecast:parseForecast(fd),city};
+    weatherCache[cacheKey]=result;
+    return result;
+  } catch(e) { return null; }
+}
+
+// ─── APP ──────────────────────────────────────────────────────────────────────
+export default function FarmConnect() {
+  const [screen,setScreen]=useState("landing");
+  const [user,setUser]=useState(null);
+  const [activeTab,setActiveTab]=useState("home");
+  const [weatherState,setWeatherState]=useState("Anambra");
+  const [weatherData,setWeatherData]=useState(null);
+  const [weatherLoading,setWeatherLoading]=useState(false);
+  const [now,setNow]=useState(new Date());
+  const [authMode,setAuthMode]=useState("choose");
+  const [authRole,setAuthRole]=useState(null);
+  const [toast,setToast]=useState(null);
+  const [listings,setListings]=useState([
+    {id:1,crop:"Maize 🌽",price:320,qty:500,location:"Anambra",status:"Active",farmer:"Emeka Okafor"},
+    {id:2,crop:"Tomatoes 🍅",price:450,qty:200,location:"Benue",status:"Active",farmer:"Ada Eze"},
+    {id:3,crop:"Yam 🥔",price:280,qty:300,location:"Enugu",status:"Active",farmer:"Chukwu Nwosu"},
+    {id:4,crop:"Cassava 🍠",price:180,qty:800,location:"Oyo",status:"Active",farmer:"Bello Abubakar"},
+    {id:5,crop:"Rice 🍚",price:850,qty:150,location:"Kebbi",status:"Active",farmer:"Fatima Sani"},
+    {id:6,crop:"Pepper 🌶️",price:600,qty:100,location:"Kaduna",status:"Active",farmer:"Musa Ibrahim"},
+  ]);
+  const [cart,setCart]=useState([]);
+  const [orders,setOrders]=useState([]);
+  const [showCart,setShowCart]=useState(false);
+  const [showAddProduce,setShowAddProduce]=useState(false);
+  const [profilePhoto,setProfilePhoto]=useState(null);
+  const fileInputRef=useRef();
+
+  useEffect(()=>{const t=setInterval(()=>setNow(new Date()),30000);return()=>clearInterval(t);},[]);
+
+  useEffect(()=>{
+    const s=store.get("fc_user");
+    if(s){setUser(s);setScreen("dashboard");setWeatherState(s.state||"Anambra");}
+  },[]);
+
+  useEffect(()=>{
+    if(user){
+      const p=store.get("fc_photo_"+user.email); if(p) setProfilePhoto(p);
+      const o=store.get("fc_orders_"+user.email)||[]; setOrders(o);
+    }
+  },[user]);
+
+  useEffect(()=>{
+    let cancelled=false;
+    setWeatherLoading(true);
+    fetchWeather(weatherState).then(data=>{
+      if(!cancelled){setWeatherData(data);setWeatherLoading(false);}
+    });
+    return()=>{cancelled=true;};
+  },[weatherState]);
+
+  const buildWeek=()=>{
+    if(weatherData?.forecast?.length){
+      const result=[];
+      for(let i=0;i<7;i++){
+        const d=new Date(); d.setDate(d.getDate()+i);
+        if(weatherData.forecast[i]) result.push({...weatherData.forecast[i],date:d});
+        else result.push({...simWeather(weatherState,i),date:d});
+      }
+      if(weatherData.current) result[0]={...result[0],...weatherData.current,date:new Date()};
+      return result;
+    }
+    return Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i);return{...simWeather(weatherState,i),date:d};});
+  };
+  const weekWeather=buildWeek();
+  const todayWeather=weatherData?.current||weekWeather[0];
+
+  const showToast=(msg,type="success")=>{setToast({msg,type});setTimeout(()=>setToast(null),3500);};
+  const logout=()=>{store.set("fc_user",null);setUser(null);setScreen("landing");setActiveTab("home");setAuthMode("choose");setCart([]);setProfilePhoto(null);};
+  const placeOrder=(order)=>{const u=[...orders,order];setOrders(u);store.set("fc_orders_"+user.email,u);};
+
+  const handlePhotoUpload=(e)=>{
+    const file=e.target.files[0]; if(!file) return;
+    if(file.size>5*1024*1024){showToast("Image too large. Max 5MB","error");return;}
+    const reader=new FileReader();
+    reader.onload=(ev)=>{const b64=ev.target.result;setProfilePhoto(b64);if(user)store.set("fc_photo_"+user.email,b64);showToast("✅ Profile photo updated!");};
+    reader.onerror=()=>showToast("❌ Could not read image","error");
+    reader.readAsDataURL(file); e.target.value="";
+  };
+
+  const props={user,setUser,activeTab,setActiveTab,weatherState,setWeatherState,now,weekWeather,todayWeather,weatherLoading,weatherData,listings,setListings,cart,setCart,showCart,setShowCart,orders,placeOrder,profilePhoto,fileInputRef,showToast,logout,showAddProduce,setShowAddProduce};
+
+  return (
+    <div style={{fontFamily:"'Segoe UI',system-ui,sans-serif",background:"#F0F4F0",minHeight:"100vh",maxWidth:430,margin:"0 auto",position:"relative"}}>
+      {toast&&<div style={{position:"fixed",top:16,left:"50%",transform:"translateX(-50%)",background:toast.type==="error"?"#C62828":"#2E7D32",color:"#fff",padding:"10px 22px",borderRadius:24,zIndex:9999,fontSize:14,fontWeight:600,boxShadow:"0 4px 20px rgba(0,0,0,0.3)",whiteSpace:"nowrap",maxWidth:"90vw",textAlign:"center"}}>{toast.msg}</div>}
+      <input ref={fileInputRef} type="file" accept="image/*" style={{display:"none"}} onChange={handlePhotoUpload}/>
+      {screen==="landing"&&<Landing {...props} setScreen={setScreen} setAuthMode={setAuthMode} setAuthRole={setAuthRole}/>}
+      {screen==="auth"&&<Auth authMode={authMode} setAuthMode={setAuthMode} authRole={authRole} setUser={setUser} setScreen={setScreen} setWeatherState={setWeatherState} showToast={showToast}/>}
+      {screen==="dashboard"&&user&&<Dashboard {...props}/>}
+    </div>
+  );
+}
+
+function Landing({setScreen,setAuthMode,setAuthRole,now,todayWeather,weatherState,weatherLoading}){
+  const tickers=["Maize ₦320/kg","Rice ₦850/kg","Yam ₦280/kg","Tomatoes ₦450/kg","Cassava ₦180/kg","Pepper ₦600/kg","Soybean ₦410/kg","Groundnut ₦380/kg"];
+  const go=(role)=>{setAuthRole(role);setAuthMode("choose");setScreen("auth");};
+  return(
+    <div>
+      <div style={{background:"linear-gradient(160deg,#1B5E20 0%,#2E7D32 55%,#388E3C 100%)",padding:"40px 24px 28px",color:"#fff"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6}}>
+          <div style={{width:46,height:46,background:"#F9A825",borderRadius:12,display:"flex",alignItems:"center",justifyContent:"center",fontSize:24}}>🌾</div>
+          <div><div style={{fontWeight:800,fontSize:22}}>FarmConnect</div><div style={{fontSize:11,opacity:0.8}}>Nigeria's AgriTech Marketplace</div></div>
+        </div>
+        <div style={{fontSize:12,opacity:0.7,marginBottom:14}}>{formatFullDate(now)}</div>
+        <div style={{background:"rgba(255,255,255,0.15)",borderRadius:18,padding:"14px 16px",marginBottom:20}}>
+          {weatherLoading
+            ?<div style={{textAlign:"center",padding:"8px 0",opacity:0.85,fontSize:13}}>🔄 Loading live weather for {weatherState}...</div>
+            :<><div style={{fontSize:11,opacity:0.8,marginBottom:6}}>📡 LIVE WEATHER — {STATE_CITIES[weatherState]}, {weatherState}</div>
+              <div style={{display:"flex",alignItems:"center",gap:10}}>
+                <span style={{fontSize:40}}>{todayWeather.emoji}</span>
+                <div><div style={{fontWeight:900,fontSize:34,lineHeight:1}}>{todayWeather.temp}°C</div><div style={{fontSize:13,opacity:0.9}}>{todayWeather.condition} • Feels like {todayWeather.feelsLike}°C</div><div style={{fontSize:11,opacity:0.75}}>💧{todayWeather.humid}% • 💨{todayWeather.wind}km/h</div></div>
+                <div style={{marginLeft:"auto"}}><div style={{background:todayWeather.farmingColor,color:"#fff",borderRadius:20,padding:"4px 10px",fontSize:10,fontWeight:700}}>{todayWeather.farmingStatus}</div></div>
+              </div></>
+          }
+        </div>
+        <h1 style={{fontSize:24,fontWeight:800,lineHeight:1.2,margin:"0 0 8px"}}>Connecting Farmers<br/>Directly to Markets 🚀</h1>
+        <p style={{fontSize:13,opacity:0.85,marginBottom:20}}>Eliminate middlemen. Sell directly. Earn 40% more.</p>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:22}}>
+          {[["2,400+","Farmers"],["₦180M+","In Sales"],["36","States"]].map(([n,l])=>(
+            <div key={l} style={{background:"rgba(255,255,255,0.13)",borderRadius:12,padding:"10px 8px",textAlign:"center"}}><div style={{fontWeight:800,fontSize:17}}>{n}</div><div style={{fontSize:10,opacity:0.8}}>{l}</div></div>
+          ))}
+        </div>
+        <div style={{display:"flex",flexDirection:"column",gap:10}}>
+          <button onClick={()=>go("farmer")} style={{background:"#F9A825",color:"#1B5E20",border:"none",borderRadius:14,padding:14,fontWeight:800,fontSize:16,cursor:"pointer"}}>🌾 I'm a Farmer — Enter</button>
+          <button onClick={()=>go("buyer")} style={{background:"#fff",color:"#2E7D32",border:"none",borderRadius:14,padding:14,fontWeight:800,fontSize:16,cursor:"pointer"}}>🛒 I'm a Buyer — Enter</button>
+          <button onClick={()=>go("admin")} style={{background:"rgba(255,255,255,0.13)",color:"#fff",border:"2px solid rgba(255,255,255,0.4)",borderRadius:14,padding:12,fontWeight:700,fontSize:14,cursor:"pointer"}}>⚙️ Admin Panel</button>
+        </div>
+      </div>
+      <div style={{background:"#1B5E20",padding:"9px 0",overflow:"hidden"}}>
+        <div style={{color:"#F9A825",fontSize:12,fontWeight:700,whiteSpace:"nowrap",display:"inline-block",animation:"marquee 22s linear infinite"}}>
+          {[...tickers,...tickers].map((c,i)=><span key={i} style={{marginRight:32}}>📈 {c}</span>)}
+        </div>
+      </div>
+      <style>{`@keyframes marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}`}</style>
+      <div style={{padding:"20px 16px"}}>
+        {[["🌦️","Live Weather Alerts","Real weather data for all 36 states with crop-specific farming advice"],["💰","Direct Sales","Sell produce directly to buyers. No middlemen taking your profit"],["🔒","Escrow Protection","Payment is held safely until delivery is confirmed"],["🌱","AI Crop Advisor","Know exactly what to plant based on today's real weather"]].map(([icon,title,desc])=>(
+          <div key={title} style={{display:"flex",gap:12,marginBottom:11,background:"#fff",borderRadius:14,padding:"12px 13px",boxShadow:"0 2px 8px rgba(0,0,0,0.05)"}}>
+            <div style={{fontSize:25,flexShrink:0}}>{icon}</div>
+            <div><div style={{fontWeight:700,fontSize:13,color:"#1B5E20"}}>{title}</div><div style={{fontSize:12,color:"#777",marginTop:2}}>{desc}</div></div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Auth({authMode,setAuthMode,authRole,setUser,setScreen,setWeatherState,showToast}){
+  const [form,setForm]=useState({name:"",email:"",phone:"",state:"Lagos",password:"",confirm:"",farmName:"",farmSize:""});
+  const labels={farmer:"Farmer",buyer:"Buyer",admin:"Admin"};
+  const emojis={farmer:"🌾",buyer:"🛒",admin:"⚙️"};
+  const DEMO={"farmer@demo.com":{password:"password123",role:"farmer",name:"Emeka Okafor",state:"Anambra",farmName:"Okafor Farms",farmSize:"3.5"},"buyer@demo.com":{password:"password123",role:"buyer",name:"Fatima Bello",state:"Lagos"},"admin@demo.com":{password:"password123",role:"admin",name:"Admin User",state:"FCT"}};
+  const inp=(ph,k,t="text")=>(
+    <input type={t} placeholder={ph} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}
+      style={{width:"100%",padding:"13px 14px",borderRadius:12,border:"2px solid #E8E8E8",fontSize:14,outline:"none",boxSizing:"border-box",marginBottom:10,background:"#FAFAFA"}}/>
+  );
+  const login=()=>{
+    const demo=DEMO[form.email.toLowerCase()];
+    if(demo&&demo.password===form.password){const u={email:form.email.toLowerCase(),...demo};delete u.password;store.set("fc_user",u);setUser(u);setWeatherState(u.state);setScreen("dashboard");showToast(`Welcome back, ${u.name}! 👋`);return;}
+    const saved=store.get("fc_accounts_"+form.email.toLowerCase());
+    if(saved&&saved.password===form.password){const u={...saved};delete u.password;store.set("fc_user",u);setUser(u);setWeatherState(u.state||"Lagos");setScreen("dashboard");showToast(`Welcome back, ${u.name}! 👋`);}
+    else showToast("❌ Incorrect email or password","error");
+  };
+  const register=()=>{
+    if(!form.name||!form.email||!form.phone||!form.password){showToast("❌ Please fill all required fields","error");return;}
+    if(form.password!==form.confirm){showToast("❌ Passwords do not match","error");return;}
+    if(form.password.length<8){showToast("❌ Password must be at least 8 characters","error");return;}
+    const account={...form,role:authRole,email:form.email.toLowerCase()};
+    store.set("fc_accounts_"+account.email,account);
+    const u={...account};delete u.password;delete u.confirm;
+    store.set("fc_user",u);setUser(u);setWeatherState(u.state);setScreen("dashboard");
+    showToast(`✅ Welcome to FarmConnect, ${u.name}!`);
+  };
+  if(authMode==="choose") return(
+    <div style={{padding:"40px 24px"}}>
+      <div style={{textAlign:"center",marginBottom:28}}>
+        <div style={{fontSize:52,marginBottom:8}}>{emojis[authRole]}</div>
+        <div style={{fontWeight:800,fontSize:22,color:"#1B5E20"}}>Join as {labels[authRole]}</div>
+        <div style={{color:"#888",fontSize:13,marginTop:4}}>How would you like to continue?</div>
+      </div>
+      <button onClick={()=>setAuthMode("register")} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:14,padding:15,fontWeight:700,fontSize:16,cursor:"pointer",marginBottom:12}}>✨ Create New Account</button>
+      <button onClick={()=>setAuthMode("login")} style={{width:"100%",background:"#fff",color:"#2E7D32",border:"2px solid #2E7D32",borderRadius:14,padding:15,fontWeight:700,fontSize:16,cursor:"pointer",marginBottom:22}}>🔑 I Already Have an Account</button>
+      <div style={{background:"#F1F8E9",borderRadius:13,padding:13,fontSize:12}}>
+        <div style={{fontWeight:700,color:"#2E7D32",marginBottom:5}}>🎯 Demo Accounts:</div>
+        {[["farmer@demo.com","Farmer"],["buyer@demo.com","Buyer"],["admin@demo.com","Admin"]].map(([e,r])=>(
+          <div key={e} style={{color:"#666",marginBottom:2}}>• {e} / password123 ({r})</div>
+        ))}
+      </div>
+      <button onClick={()=>setScreen("landing")} style={{width:"100%",background:"transparent",color:"#aaa",border:"none",marginTop:14,cursor:"pointer",fontSize:13}}>← Back to Home</button>
+    </div>
+  );
+  return(
+    <div style={{padding:"30px 24px"}}>
+      <div style={{fontWeight:800,fontSize:20,color:"#1B5E20",marginBottom:4}}>{authMode==="login"?"Welcome Back 👋":`Create Account ${emojis[authRole]}`}</div>
+      <div style={{color:"#888",fontSize:13,marginBottom:20}}>{authMode==="login"?"Sign in to your FarmConnect account":`Registering as a ${labels[authRole]}`}</div>
+      {authMode==="register"&&inp("Full Name *","name")}
+      {inp("Email Address *","email","email")}
+      {authMode==="register"&&inp("Phone Number *","phone","tel")}
+      {authMode==="register"&&<select value={form.state} onChange={e=>setForm({...form,state:e.target.value})} style={{width:"100%",padding:"13px 14px",borderRadius:12,border:"2px solid #E8E8E8",fontSize:14,marginBottom:10,background:"#FAFAFA",boxSizing:"border-box"}}>{STATES.map(s=><option key={s}>{s}</option>)}</select>}
+      {authMode==="register"&&authRole==="farmer"&&inp("Farm Name","farmName")}
+      {authMode==="register"&&authRole==="farmer"&&inp("Farm Size (hectares)","farmSize","number")}
+      {inp("Password *","password","password")}
+      {authMode==="register"&&inp("Confirm Password *","confirm","password")}
+      <button onClick={authMode==="login"?login:register} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:14,padding:15,fontWeight:700,fontSize:15,cursor:"pointer",marginTop:4}}>
+        {authMode==="login"?"Login →":"Create My Account →"}
+      </button>
+      <button onClick={()=>setAuthMode("choose")} style={{width:"100%",background:"transparent",color:"#aaa",border:"none",marginTop:12,cursor:"pointer",fontSize:13}}>← Back</button>
+    </div>
+  );
+}
+
+function Av({photo,name,size=44,onClick}){
+  const initials=(name||"?").split(" ").map(w=>w[0]).slice(0,2).join("").toUpperCase();
+  return(
+    <div onClick={onClick} style={{width:size,height:size,borderRadius:"50%",overflow:"hidden",background:"#F9A825",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700,fontSize:size*0.34,color:"#1B5E20",flexShrink:0,cursor:"pointer",border:"2px solid rgba(255,255,255,0.4)"}}>
+      {photo?<img src={photo} style={{width:"100%",height:"100%",objectFit:"cover"}} alt=""/>:initials}
+    </div>
+  );
+}
+
+function Dashboard(props){
+  const {user,activeTab,setActiveTab,cart,setShowCart,profilePhoto,now}=props;
+  const iF=user.role==="farmer",iB=user.role==="buyer",iA=user.role==="admin";
+  const tabs=iA?[["home","🏠","Home"],["users","👥","Users"],["orders","📦","Orders"],["prices","💹","Prices"]]:iB?[["home","🛒","Market"],["orders","📦","Orders"],["weather","🌦️","Weather"],["profile","👤","Profile"]]:[["home","🏠","Home"],["market","🌾","Market"],["orders","📦","Orders"],["weather","🌦️","Weather"],["profile","👤","Profile"]];
+  return(
+    <div style={{paddingBottom:80}}>
+      <div style={{background:"linear-gradient(135deg,#1B5E20,#2E7D32)",padding:"14px 16px 12px",color:"#fff",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <Av photo={profilePhoto} name={user.name} size={36} onClick={()=>setActiveTab("profile")}/>
+          <div>
+            <div style={{fontSize:10,opacity:0.75}}>Welcome back,</div>
+            <div style={{fontWeight:700,fontSize:15}}>{user.name}</div>
+            <div style={{fontSize:10,opacity:0.7}}>{user.state} • {now.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</div>
+          </div>
+        </div>
+        {iB&&<button onClick={()=>setShowCart(true)} style={{background:"#F9A825",border:"none",borderRadius:20,padding:"7px 14px",fontWeight:700,fontSize:13,cursor:"pointer",color:"#1B5E20"}}>🛒 {cart.length>0?`(${cart.length})`:" Cart"}</button>}
+      </div>
+      <div style={{minHeight:"calc(100vh - 130px)"}}>
+        {iF&&activeTab==="home"&&<FHome {...props}/>}
+        {iF&&activeTab==="market"&&<FMarket {...props}/>}
+        {iF&&activeTab==="weather"&&<Weather {...props} isFarmer={true}/>}
+        {iF&&activeTab==="orders"&&<Orders {...props}/>}
+        {iF&&activeTab==="profile"&&<Profile {...props}/>}
+        {iB&&activeTab==="home"&&<BMarket {...props}/>}
+        {iB&&activeTab==="orders"&&<Orders {...props}/>}
+        {iB&&activeTab==="weather"&&<Weather {...props} isFarmer={false}/>}
+        {iB&&activeTab==="profile"&&<Profile {...props}/>}
+        {iA&&<Admin {...props}/>}
+      </div>
+      {props.showCart&&<CartDrawer {...props}/>}
+      <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,background:"#fff",borderTop:"1px solid #E0E0E0",display:"flex",zIndex:100,boxShadow:"0 -2px 12px rgba(0,0,0,0.07)"}}>
+        {tabs.map(([id,icon,label])=>(
+          <button key={id} onClick={()=>setActiveTab(id)} style={{flex:1,border:"none",background:"none",padding:"10px 4px 7px",cursor:"pointer",color:activeTab===id?"#2E7D32":"#9E9E9E",display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
+            <span style={{fontSize:19}}>{icon}</span>
+            <span style={{fontSize:9,fontWeight:activeTab===id?700:400}}>{label}</span>
+            {activeTab===id&&<div style={{width:16,height:3,background:"#2E7D32",borderRadius:2}}/>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Weather({weatherState,setWeatherState,now,weekWeather,todayWeather,weatherLoading,isFarmer}){
+  const [sel,setSel]=useState(0);
+  const w=weekWeather[sel]||todayWeather;
+  const advice=getCropAdvice(todayWeather);
+  const table=getCropTable(weekWeather);
+  return(
+    <div style={{padding:"16px"}}>
+      <div style={{fontWeight:800,fontSize:17,color:"#1B5E20",marginBottom:3}}>{isFarmer?"🌾 Weather & Crop Advisor":"🚚 Delivery Weather Tracker"}</div>
+      <div style={{color:"#888",fontSize:11,marginBottom:12}}>
+        {weatherLoading?"🔄 Fetching live weather data...":"📡 Live OpenWeatherMap data • "+new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+      </div>
+      <select value={weatherState} onChange={e=>setWeatherState(e.target.value)} style={{width:"100%",padding:"11px 14px",borderRadius:12,border:"2px solid #2E7D32",fontSize:14,marginBottom:13,background:"#fff",color:"#1B5E20",fontWeight:600,boxSizing:"border-box"}}>
+        {STATES.map(s=><option key={s}>{s}</option>)}
+      </select>
+      <div style={{background:"linear-gradient(135deg,#1B5E20,#2E7D32)",color:"#fff",borderRadius:20,padding:"20px",marginBottom:13}}>
+        <div style={{fontSize:12,opacity:0.8,marginBottom:6}}>📍 {STATE_CITIES[weatherState]}, {weatherState} • {formatFullDate(now)}</div>
+        {weatherLoading
+          ?<div style={{textAlign:"center",padding:"16px 0",fontSize:13,opacity:0.85}}>🔄 Loading real weather data from OpenWeatherMap...</div>
+          :<>
+            <div style={{display:"flex",alignItems:"center",gap:14,marginBottom:13}}>
+              <span style={{fontSize:54}}>{w.emoji}</span>
+              <div>
+                <div style={{fontWeight:900,fontSize:46,lineHeight:1}}>{w.temp}°C</div>
+                <div style={{fontSize:14,opacity:0.9}}>{w.condition}</div>
+                <div style={{fontSize:12,opacity:0.7}}>Low: {w.tempLow}°C</div>
+              </div>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,marginBottom:11}}>
+              {[["💧",`${w.humid}%`,"Humidity"],["💨",`${w.wind}km/h`,"Wind"],["🌡️",`${w.feelsLike}°C`,"Feels Like"],["☀️",w.uvIndex,"UV"],["👁️",`${w.visibility}km`,"Visibility"],["🌧️",`${w.rainMM}mm`,"Rain"]].map(([i,v,l])=>(
+                <div key={l} style={{background:"rgba(255,255,255,0.14)",borderRadius:9,padding:"7px 4px",textAlign:"center"}}>
+                  <div style={{fontSize:12}}>{i}</div><div style={{fontWeight:700,fontSize:12}}>{v}</div><div style={{fontSize:9,opacity:0.75}}>{l}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{background:w.farmingColor,color:"#fff",borderRadius:20,padding:"5px 13px",fontWeight:800,fontSize:12,display:"inline-block"}}>{w.farmingStatus}</div>
+          </>
+        }
+      </div>
+      <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",marginBottom:7}}>📅 7-Day Forecast</div>
+      <div style={{display:"flex",gap:7,overflowX:"auto",paddingBottom:8,marginBottom:14}}>
+        {weekWeather.map((d,i)=>(
+          <div key={i} onClick={()=>setSel(i)} style={{flexShrink:0,width:66,background:sel===i?"#2E7D32":"#fff",color:sel===i?"#fff":"#333",borderRadius:13,padding:"8px 5px",textAlign:"center",cursor:"pointer",border:sel===i?"none":"2px solid #E8E8E8",boxSizing:"border-box"}}>
+            <div style={{fontSize:9,fontWeight:600,marginBottom:2,opacity:0.85}}>{formatShort(d.date)}</div>
+            <div style={{fontSize:21,marginBottom:2}}>{d.emoji}</div>
+            <div style={{fontWeight:800,fontSize:13}}>{d.temp}°C</div>
+            <div style={{fontSize:9,opacity:0.65}}>{d.tempLow}°C</div>
+          </div>
+        ))}
+      </div>
+      {!weatherLoading&&<>
+        {todayWeather.rainMM>20&&<Alert color="#FFEBEE" border="#C62828" icon="🔴" title="HEAVY RAIN WARNING" text={`${todayWeather.rainMM}mm expected. Harvest ripe produce NOW and clear farm drainage.`}/>}
+        {todayWeather.temp>37&&<Alert color="#FFF3E0" border="#EF6C00" icon="🟡" title="EXTREME HEAT" text={`${todayWeather.temp}°C today. Water crops 6–8am and 5–7pm only.`}/>}
+        {todayWeather.rainMM>3&&todayWeather.rainMM<=20&&<Alert color="#E8F5E9" border="#2E7D32" icon="🟢" title="GOOD PLANTING WINDOW" text="Light rain creates ideal soil moisture for maize, cassava, and leafy vegetables."/>}
+        {todayWeather.rainMM===0&&todayWeather.temp<35&&<Alert color="#E8F5E9" border="#2E7D32" icon="🟢" title="CLEAR CONDITIONS" text="Excellent day for spraying, harvesting and field work. Best hours: 7am–11am."/>}
+      </>}
+      {isFarmer&&!weatherLoading&&<>
+        <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",margin:"13px 0 7px"}}>📋 Today's Farming Advice</div>
+        {advice.map((a,i)=><div key={i} style={{background:a.color,borderRadius:12,padding:"10px 12px",marginBottom:8}}><div style={{fontWeight:700,fontSize:13}}>{a.icon} {a.title}</div><div style={{fontSize:12,color:"#555",marginTop:3}}>{a.text}</div></div>)}
+        <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",margin:"13px 0 7px"}}>🌱 AI Crop Planting Advisor</div>
+        <div style={{background:"#fff",borderRadius:15,overflow:"hidden",boxShadow:"0 2px 8px rgba(0,0,0,0.06)"}}>
+          <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",background:"#2E7D32",color:"#fff",padding:"8px 12px",fontSize:11,fontWeight:700}}><span>Crop</span><span>Plant Now?</span><span>Best Day</span></div>
+          {table.map((c,i)=><div key={i} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr",padding:"9px 12px",background:c.statusColor,borderBottom:"1px solid #E8E8E8",fontSize:12}}><span style={{fontWeight:600}}>{c.name}</span><span style={{fontWeight:700,fontSize:10}}>{c.status}</span><span style={{color:"#666",fontSize:11}}>{c.bestDay}</span></div>)}
+        </div>
+        <div style={{background:"#FFF9C4",borderRadius:11,padding:"9px 12px",marginTop:8,fontSize:12,color:"#555",borderLeft:"4px solid #F9A825"}}>
+          💡 <strong>AI Insight (live data):</strong> {todayWeather.rainMM>5?"Rain today creates excellent planting conditions.":todayWeather.temp>35?"High heat this week — focus on drought-resistant cassava and yam.":"Stable conditions this week — good for most crops."}
+        </div>
+        <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",margin:"13px 0 7px"}}>🐛 Pest & Disease Risk</div>
+        {todayWeather.temp>24&&<Alert color="#FFF9C4" border="#F9A825" icon="🟡" title="MEDIUM — Armyworm" text={`Warm nights (${todayWeather.temp}°C) increase armyworm activity. Check maize leaves daily.`}/>}
+        {todayWeather.humid>75&&<Alert color="#FFEBEE" border="#C62828" icon="🔴" title="HIGH — Tomato Blight" text={`High humidity (${todayWeather.humid}%) favours blight fungus. Apply copper fungicide before next rain.`}/>}
+        {todayWeather.rainMM===0&&<Alert color="#E8F5E9" border="#2E7D32" icon="🟢" title="LOW — Locusts" text="No locust activity detected in your region. Continue normal operations."/>}
+      </>}
+      {!isFarmer&&!weatherLoading&&<>
+        <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",margin:"13px 0 7px"}}>📦 Delivery Weather Impact</div>
+        {[{s:"Lagos",label:"📍 Your Location"},{s:"Benue",label:"🚜 Supplier Region"}].map(({s,label})=>{
+          const sw=simWeather(s);
+          return<div key={s} style={{background:"#fff",borderRadius:12,padding:"12px",marginBottom:8,boxShadow:"0 2px 7px rgba(0,0,0,0.06)"}}>
+            <div style={{fontSize:11,color:"#888",marginBottom:3}}>{label}</div>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div style={{display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:24}}>{sw.emoji}</span><div><div style={{fontWeight:700}}>{s} — {sw.temp}°C</div><div style={{fontSize:12,color:"#777"}}>{sw.condition}</div></div></div>
+              <div style={{background:sw.rainMM>20?"#FFEBEE":"#E8F5E9",color:sw.rainMM>20?"#C62828":"#2E7D32",borderRadius:20,padding:"3px 9px",fontSize:10,fontWeight:700}}>{sw.rainMM>20?"⚠️ Delays Likely":"✅ On Schedule"}</div>
+            </div>
+          </div>;
+        })}
+      </>}
+    </div>
+  );
+}
+
+function Alert({color,border,icon,title,text}){
+  return<div style={{background:color,border:`2px solid ${border}`,borderRadius:12,padding:"10px 12px",marginBottom:8}}><div style={{fontWeight:700,fontSize:13}}>{icon} {title}</div><div style={{fontSize:12,color:"#555",marginTop:3}}>{text}</div></div>;
+}
+
+function FHome({user,now,todayWeather,listings,setListings,showToast,showAddProduce,setShowAddProduce,setActiveTab,weatherState}){
+  const mine=listings.filter(l=>l.farmer===user.name||user.email==="farmer@demo.com");
+  const [np,setNp]=useState({crop:"",price:"",qty:"",location:user.state||"Anambra"});
+  const add=()=>{
+    if(!np.crop||!np.price||!np.qty){showToast("❌ Fill all fields","error");return;}
+    setListings(p=>[...p,{id:Date.now(),crop:np.crop,price:+np.price,qty:+np.qty,location:np.location,status:"Active",farmer:user.name}]);
+    setShowAddProduce(false);setNp({crop:"",price:"",qty:"",location:user.state});showToast("✅ Produce listed!");
+  };
+  return(
+    <div style={{padding:"16px"}}>
+      <div style={{color:"#2E7D32",fontWeight:600,fontSize:12,marginBottom:11}}>{formatFullDate(now)}</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:9,marginBottom:13}}>
+        {[["₦284,000","Revenue","💰","#E8F5E9","#2E7D32"],["1,240 kg","Sold","📦","#E3F2FD","#1565C0"],[mine.length,"Listings","🌾","#FFF9C4","#F57F17"],["2","Pending","🔔","#FCE4EC","#C62828"]].map(([v,l,i,bg,c])=>(
+          <div key={l} style={{background:bg,borderRadius:13,padding:"12px 11px"}}><div style={{fontSize:17}}>{i}</div><div style={{fontWeight:800,fontSize:17,color:c}}>{v}</div><div style={{fontSize:11,color:"#666"}}>{l}</div></div>
+        ))}
+      </div>
+      <div onClick={()=>setActiveTab("weather")} style={{background:"linear-gradient(135deg,#1B5E20,#2E7D32)",color:"#fff",borderRadius:15,padding:"12px 14px",marginBottom:13,cursor:"pointer"}}>
+        <div style={{fontSize:10,opacity:0.75,marginBottom:3}}>📡 LIVE — {STATE_CITIES[weatherState]||weatherState}</div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:28}}>{todayWeather.emoji}</span><div><div style={{fontWeight:800,fontSize:20}}>{todayWeather.temp}°C</div><div style={{fontSize:11,opacity:0.85}}>{todayWeather.condition}</div></div></div>
+          <div style={{textAlign:"right"}}><div style={{background:todayWeather.farmingColor,borderRadius:20,padding:"3px 9px",fontSize:9,fontWeight:700,marginBottom:4}}>{todayWeather.farmingStatus}</div><div style={{fontSize:10,opacity:0.7}}>Full forecast →</div></div>
+        </div>
+      </div>
+      <div style={{background:"#FFF9C4",borderRadius:12,padding:"10px 12px",marginBottom:12,borderLeft:"4px solid #F9A825"}}><div style={{fontWeight:700,fontSize:12,color:"#E65100"}}>🌟 AI Market Insight</div><div style={{fontSize:12,color:"#555",marginTop:3}}>Tomato demand rising 23% in Lagos this week. Consider increasing your listing price to ₦520/kg.</div></div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+        <div style={{fontWeight:700,fontSize:14,color:"#1B5E20"}}>My Listings</div>
+        <button onClick={()=>setShowAddProduce(true)} style={{background:"#2E7D32",color:"#fff",border:"none",borderRadius:20,padding:"5px 12px",fontSize:12,fontWeight:700,cursor:"pointer"}}>+ Add Produce</button>
+      </div>
+      {mine.length===0?<div style={{textAlign:"center",padding:22,color:"#bbb",fontSize:13}}>No listings yet. Add your first produce!</div>:mine.map(l=>(
+        <div key={l.id} style={{background:"#fff",borderRadius:12,padding:"10px 12px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center",boxShadow:"0 2px 6px rgba(0,0,0,0.06)"}}>
+          <div><div style={{fontWeight:700,fontSize:13}}>{l.crop}</div><div style={{fontSize:11,color:"#777"}}>₦{l.price}/kg • {l.qty}kg • {l.location}</div></div>
+          <div style={{display:"flex",gap:5,alignItems:"center"}}>
+            <span style={{background:"#E8F5E9",color:"#2E7D32",borderRadius:20,padding:"2px 8px",fontSize:10,fontWeight:700}}>Active</span>
+            <button onClick={()=>{setListings(p=>p.filter(x=>x.id!==l.id));showToast("Listing removed");}} style={{background:"#FFEBEE",color:"#C62828",border:"none",borderRadius:7,padding:"3px 7px",fontSize:11,cursor:"pointer"}}>✕</button>
+          </div>
+        </div>
+      ))}
+      <div style={{background:"#fff",borderRadius:12,padding:"12px",marginTop:5,boxShadow:"0 2px 6px rgba(0,0,0,0.06)"}}>
+        <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",marginBottom:8}}>💸 Expense Tracker</div>
+        {[["Seeds","₦12,000"],["Fertilizer","₦8,500"],["Labour","₦15,000"]].map(([k,v])=>(
+          <div key={k} style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:5,color:"#444"}}><span>{k}</span><span style={{fontWeight:600}}>{v}</span></div>
+        ))}
+        <div style={{borderTop:"1px solid #eee",paddingTop:6,marginTop:3,display:"flex",justifyContent:"space-between",fontWeight:800,color:"#2E7D32",fontSize:13}}><span>Net Profit</span><span>₦248,500</span></div>
+      </div>
+      {showAddProduce&&<Modal title="Add New Produce" onClose={()=>setShowAddProduce(false)}>
+        {[["Crop Name (e.g. Maize 🌽)","crop","text"],["Price per kg (₦)","price","number"],["Quantity (kg)","qty","number"]].map(([ph,k,t])=>(
+          <input key={k} placeholder={ph} type={t} value={np[k]} onChange={e=>setNp({...np,[k]:e.target.value})} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #E0E0E0",fontSize:14,marginBottom:8,boxSizing:"border-box"}}/>
+        ))}
+        <select value={np.location} onChange={e=>setNp({...np,location:e.target.value})} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #E0E0E0",fontSize:14,marginBottom:13,background:"#fff",boxSizing:"border-box"}}>{STATES.map(s=><option key={s}>{s}</option>)}</select>
+        <button onClick={add} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:11,padding:13,fontWeight:700,fontSize:14,cursor:"pointer"}}>Submit Listing ✅</button>
+      </Modal>}
+    </div>
+  );
+}
+
+function BMarket({listings,cart,setCart,showToast}){
+  const [filter,setFilter]=useState("All");
+  const crops=["All","Maize","Tomatoes","Yam","Cassava","Rice","Pepper"];
+  const filtered=filter==="All"?listings:listings.filter(l=>l.crop.includes(filter));
+  const addToCart=(item)=>{
+    const ex=cart.find(c=>c.id===item.id);
+    if(ex) setCart(cart.map(c=>c.id===item.id?{...c,qty:c.qty+1}:c));
+    else setCart([...cart,{...item,qty:1}]);
+    showToast(`✅ ${item.crop} added to cart!`);
+  };
+  return(
+    <div style={{padding:"16px"}}>
+      <div style={{fontWeight:800,fontSize:17,color:"#1B5E20",marginBottom:10}}>🛒 Browse Marketplace</div>
+      <div style={{display:"flex",gap:7,overflowX:"auto",paddingBottom:7,marginBottom:12}}>
+        {crops.map(c=><button key={c} onClick={()=>setFilter(c)} style={{flexShrink:0,background:filter===c?"#2E7D32":"#fff",color:filter===c?"#fff":"#444",border:`2px solid ${filter===c?"#2E7D32":"#E0E0E0"}`,borderRadius:20,padding:"6px 12px",fontSize:12,fontWeight:600,cursor:"pointer"}}>{c}</button>)}
+      </div>
+      {filtered.map(l=>{
+        const inC=cart.find(c=>c.id===l.id);
+        return<div key={l.id} style={{background:"#fff",borderRadius:14,padding:"12px",marginBottom:10,boxShadow:"0 2px 7px rgba(0,0,0,0.07)"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div style={{flex:1}}><div style={{fontWeight:700,fontSize:15}}>{l.crop}</div><div style={{fontSize:12,color:"#777",marginTop:2}}>👨‍🌾 {l.farmer} • 📍 {l.location}</div><div style={{fontWeight:800,fontSize:18,color:"#2E7D32",marginTop:5}}>₦{l.price}<span style={{fontWeight:400,fontSize:12,color:"#aaa"}}>/kg</span></div><div style={{fontSize:11,color:"#bbb"}}>{l.qty}kg available</div></div>
+            <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:7}}>
+              <div>{[1,2,3,4,5].map(i=><span key={i} style={{fontSize:12,color:i<=4?"#F9A825":"#DDD"}}>★</span>)}</div>
+              <button onClick={()=>addToCart(l)} style={{background:inC?"#E8F5E9":"#2E7D32",color:inC?"#2E7D32":"#fff",border:"none",borderRadius:9,padding:"7px 12px",fontWeight:700,fontSize:12,cursor:"pointer"}}>{inC?`✓ (${inC.qty})`:"+ Cart"}</button>
+            </div>
+          </div>
+        </div>;
+      })}
+    </div>
+  );
+}
+
+function CartDrawer({cart,setCart,setShowCart,user,placeOrder,showToast,setActiveTab}){
+  const [step,setStep]=useState("cart");
+  const [dState,setDState]=useState(user.state||"Lagos");
+  const [dLGA,setDLGA]=useState("");
+  const [payment,setPayment]=useState("");
+  const [addr,setAddr]=useState("");
+  const lgaList=LGA_MAP[dState]||["Central LGA","North LGA","South LGA","East LGA","West LGA"];
+  const sub=cart.reduce((s,i)=>s+i.price*i.qty,0);
+  const del=1500; const esc=Math.round(sub*0.02); const total=sub+del+esc;
+  const confirm=()=>{
+    if(!dLGA){showToast("❌ Please select your LGA","error");return;}
+    if(!payment){showToast("❌ Please choose payment method","error");return;}
+    placeOrder({id:"ORD"+Date.now(),items:[...cart],subtotal:sub,total,deliveryState:dState,deliveryLGA:dLGA,address:addr,payment,status:"Pending",date:new Date().toISOString()});
+    setCart([]);setStep("success");
+  };
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",zIndex:500,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+      <div style={{background:"#fff",borderRadius:"22px 22px 0 0",maxHeight:"92vh",overflowY:"auto",padding:"18px 16px 28px"}}>
+        {step==="success"?(<div style={{textAlign:"center",padding:"14px 0"}}>
+          <div style={{fontSize:58,marginBottom:5}}>✅</div>
+          <div style={{fontWeight:800,fontSize:19,color:"#2E7D32",marginBottom:5}}>Order Placed!</div>
+          <div style={{fontSize:13,color:"#777",marginBottom:13}}>Delivery in 3–5 days to {dLGA}, {dState}.</div>
+          <div style={{background:"#F1F8E9",borderRadius:12,padding:12,marginBottom:13,textAlign:"left"}}><div style={{fontWeight:700,fontSize:12,color:"#1B5E20",marginBottom:4}}>🔒 Escrow Protected</div><div style={{fontSize:12,color:"#666"}}>Your ₦{total.toLocaleString()} is held safely until you confirm delivery.</div></div>
+          <button onClick={()=>{setShowCart(false);setStep("cart");setActiveTab("orders");}} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:12,padding:13,fontWeight:700,fontSize:14,cursor:"pointer"}}>View My Orders →</button>
+        </div>):step==="cart"?(<>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:13}}><div style={{fontWeight:800,fontSize:16}}>🛒 My Cart ({cart.length})</div><button onClick={()=>setShowCart(false)} style={{background:"#F5F5F5",border:"none",borderRadius:20,padding:"5px 11px",cursor:"pointer"}}>✕</button></div>
+          {cart.length===0?<div style={{textAlign:"center",padding:26,color:"#bbb"}}>Your cart is empty</div>:<>
+            {cart.map(item=>(
+              <div key={item.id} style={{background:"#F9FBF9",borderRadius:11,padding:"10px",marginBottom:8}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                  <div><div style={{fontWeight:700,fontSize:13}}>{item.crop}</div><div style={{fontSize:11,color:"#888"}}>₦{item.price}/kg</div></div>
+                  <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                    <button onClick={()=>setCart(cart.map(c=>c.id===item.id?{...c,qty:Math.max(1,c.qty-1)}:c))} style={{background:"#E0E0E0",border:"none",borderRadius:7,width:26,height:26,cursor:"pointer",fontWeight:700}}>−</button>
+                    <span style={{fontWeight:700,minWidth:16,textAlign:"center"}}>{item.qty}</span>
+                    <button onClick={()=>setCart(cart.map(c=>c.id===item.id?{...c,qty:c.qty+1}:c))} style={{background:"#2E7D32",color:"#fff",border:"none",borderRadius:7,width:26,height:26,cursor:"pointer",fontWeight:700}}>+</button>
+                    <button onClick={()=>setCart(cart.filter(c=>c.id!==item.id))} style={{background:"#FFEBEE",color:"#C62828",border:"none",borderRadius:7,padding:"2px 6px",cursor:"pointer",fontSize:11}}>✕</button>
+                  </div>
+                </div>
+                <div style={{textAlign:"right",fontSize:12,fontWeight:700,color:"#2E7D32",marginTop:3}}>₦{(item.price*item.qty).toLocaleString()}</div>
+              </div>
+            ))}
+            <div style={{borderTop:"2px dashed #E8E8E8",paddingTop:10,marginTop:3}}>
+              {[["Subtotal",sub],["Delivery",del],["Escrow (2%)",esc]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}><span style={{color:"#888"}}>{l}</span><span>₦{v.toLocaleString()}</span></div>)}
+              <div style={{display:"flex",justifyContent:"space-between",fontWeight:800,fontSize:15,marginTop:6}}><span>Total</span><span style={{color:"#2E7D32"}}>₦{total.toLocaleString()}</span></div>
+            </div>
+            <button onClick={()=>setStep("checkout")} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:12,padding:13,fontWeight:700,fontSize:14,cursor:"pointer",marginTop:10}}>Proceed to Checkout →</button>
+          </>}
+        </>):(<>
+          <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:13}}><button onClick={()=>setStep("cart")} style={{background:"#F5F5F5",border:"none",borderRadius:20,padding:"5px 11px",cursor:"pointer"}}>←</button><div style={{fontWeight:800,fontSize:16}}>Checkout</div></div>
+          <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",marginBottom:6}}>📍 Delivery Location</div>
+          <select value={dState} onChange={e=>{setDState(e.target.value);setDLGA("");}} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #E0E0E0",fontSize:14,marginBottom:8,background:"#fff",boxSizing:"border-box"}}>{STATES.map(s=><option key={s}>{s}</option>)}</select>
+          <select value={dLGA} onChange={e=>setDLGA(e.target.value)} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #E0E0E0",fontSize:14,marginBottom:8,background:"#fff",boxSizing:"border-box"}}><option value="">Select your LGA *</option>{lgaList.map(l=><option key={l}>{l}</option>)}</select>
+          <input placeholder="Street / Landmark (optional)" value={addr} onChange={e=>setAddr(e.target.value)} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #E0E0E0",fontSize:14,marginBottom:12,boxSizing:"border-box"}}/>
+          <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",marginBottom:6}}>💳 Payment Method</div>
+          {[["card","💳 Card Payment"],["bank","🏦 Bank Transfer"],["wallet","👛 FarmConnect Wallet (₦47,500)"]].map(([v,l])=>(
+            <div key={v} onClick={()=>setPayment(v)} style={{background:payment===v?"#E8F5E9":"#F8F8F8",border:`2px solid ${payment===v?"#2E7D32":"#E0E0E0"}`,borderRadius:10,padding:"10px 12px",marginBottom:7,cursor:"pointer",fontSize:14,fontWeight:payment===v?700:400}}>{l}</div>
+          ))}
+          <div style={{background:"#E8F5E9",borderRadius:10,padding:"8px 12px",marginBottom:12,fontSize:12,color:"#2E7D32"}}>🔒 Your ₦{total.toLocaleString()} is protected by FarmConnect Escrow until delivery confirmed.</div>
+          <button onClick={confirm} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:12,padding:13,fontWeight:700,fontSize:14,cursor:"pointer"}}>Place Order — ₦{total.toLocaleString()}</button>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+function Orders({orders,user}){
+  const demo=user.email==="buyer@demo.com"?[
+    {id:"ORD001",items:[{crop:"Maize 🌽",qty:2,price:320}],total:4140,deliveryState:"Lagos",deliveryLGA:"Ikeja",status:"Delivered",date:new Date(Date.now()-5*86400000).toISOString()},
+    {id:"ORD002",items:[{crop:"Tomatoes 🍅",qty:3,price:450}],total:5085,deliveryState:"Lagos",deliveryLGA:"Surulere",status:"Accepted",date:new Date(Date.now()-2*86400000).toISOString()},
+  ]:[];
+  const all=[...demo,...orders];
+  const sBg={Pending:"#FFF9C4",Accepted:"#E3F2FD",Delivered:"#E8F5E9"};
+  const sFg={Pending:"#F57F17",Accepted:"#1565C0",Delivered:"#2E7D32"};
+  if(all.length===0) return<div style={{padding:30,textAlign:"center"}}><div style={{fontSize:46,marginBottom:6}}>🛒</div><div style={{fontWeight:700,fontSize:16,color:"#333",marginBottom:4}}>No orders yet</div><div style={{fontSize:13,color:"#aaa"}}>Browse the marketplace and place your first order!</div></div>;
+  return(
+    <div style={{padding:"16px"}}>
+      <div style={{fontWeight:800,fontSize:17,color:"#1B5E20",marginBottom:12}}>📦 My Orders</div>
+      {all.map(o=>(
+        <div key={o.id} style={{background:"#fff",borderRadius:14,padding:"12px",marginBottom:10,boxShadow:"0 2px 7px rgba(0,0,0,0.06)"}}>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}><div style={{fontWeight:700,color:"#1B5E20",fontSize:12}}>{o.id}</div><div style={{background:sBg[o.status]||"#F5F5F5",color:sFg[o.status]||"#666",borderRadius:20,padding:"2px 9px",fontSize:10,fontWeight:700}}>{o.status}</div></div>
+          {(o.items||[]).map((item,i)=><div key={i} style={{fontSize:13,color:"#555",marginBottom:2}}>• {item.crop} × {item.qty}kg</div>)}
+          <div style={{display:"flex",justifyContent:"space-between",marginTop:7,fontSize:13}}><span style={{color:"#888"}}>📍 {o.deliveryLGA}, {o.deliveryState}</span><span style={{fontWeight:700,color:"#2E7D32"}}>₦{(o.total||0).toLocaleString()}</span></div>
+          <div style={{fontSize:11,color:"#bbb",marginTop:3}}>{new Date(o.date).toLocaleDateString("en-NG",{day:"numeric",month:"short",year:"numeric"})}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FMarket({listings}){
+  return(
+    <div style={{padding:"16px"}}>
+      <div style={{fontWeight:800,fontSize:17,color:"#1B5E20",marginBottom:12}}>🌾 All Market Listings</div>
+      {listings.map(l=>(
+        <div key={l.id} style={{background:"#fff",borderRadius:12,padding:"11px 12px",marginBottom:8,boxShadow:"0 2px 6px rgba(0,0,0,0.06)"}}>
+          <div style={{fontWeight:700,fontSize:13}}>{l.crop}</div>
+          <div style={{fontSize:12,color:"#777",marginTop:2}}>👨‍🌾 {l.farmer} • 📍 {l.location}</div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:5}}><div style={{fontWeight:800,fontSize:15,color:"#2E7D32"}}>₦{l.price}/kg</div><div style={{fontSize:11,color:"#bbb"}}>{l.qty}kg available</div></div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Admin({now,showToast}){
+  const [prices,setPrices]=useState([
+    {crop:"Maize 🌽",price:320,trend:"+5%"},{crop:"Rice 🍚",price:850,trend:"stable"},
+    {crop:"Yam 🥔",price:280,trend:"+8%"},{crop:"Tomatoes 🍅",price:450,trend:"-3%"},
+    {crop:"Cassava 🍠",price:180,trend:"+2%"},{crop:"Pepper 🌶️",price:600,trend:"+12%"},
+  ]);
+  const [approvals,setApprovals]=useState([
+    {id:1,name:"Chukwudi Obi",state:"Enugu",crop:"Rice",status:"pending"},
+    {id:2,name:"Aisha Garba",state:"Kano",crop:"Millet",status:"pending"},
+    {id:3,name:"Sunday Adeyemi",state:"Oyo",crop:"Yam",status:"pending"},
+  ]);
+  return(
+    <div style={{padding:"16px"}}>
+      <div style={{fontWeight:800,fontSize:17,color:"#1B5E20",marginBottom:3}}>⚙️ Admin Panel</div>
+      <div style={{fontSize:12,color:"#888",marginBottom:13}}>{formatFullDate(now)}</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:13}}>
+        {[["2,847","Total Users","👥","#E3F2FD","#1565C0"],["1,203","Farmers","🌾","#E8F5E9","#2E7D32"],["1,388","Buyers","🛒","#FFF9C4","#F57F17"],["₦2.4M","This Month","💰","#FCE4EC","#C62828"]].map(([v,l,i,bg,c])=>(
+          <div key={l} style={{background:bg,borderRadius:12,padding:"12px 10px"}}><div style={{fontSize:17}}>{i}</div><div style={{fontWeight:800,fontSize:16,color:c}}>{v}</div><div style={{fontSize:11,color:"#666"}}>{l}</div></div>
+        ))}
+      </div>
+      <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",marginBottom:6}}>⏳ Pending Approvals</div>
+      {approvals.map(a=>(
+        <div key={a.id} style={{background:"#fff",borderRadius:11,padding:"10px 12px",marginBottom:7,boxShadow:"0 2px 5px rgba(0,0,0,0.05)"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <div><div style={{fontWeight:600,fontSize:13}}>{a.name}</div><div style={{fontSize:11,color:"#888"}}>📍 {a.state} • 🌾 {a.crop}</div></div>
+            {a.status==="pending"
+              ?<div style={{display:"flex",gap:5}}>
+                <button onClick={()=>{setApprovals(approvals.map(x=>x.id===a.id?{...x,status:"approved"}:x));showToast(`✅ ${a.name} approved!`);}} style={{background:"#2E7D32",color:"#fff",border:"none",borderRadius:7,padding:"5px 10px",fontSize:11,fontWeight:700,cursor:"pointer"}}>✓</button>
+                <button onClick={()=>{setApprovals(approvals.map(x=>x.id===a.id?{...x,status:"rejected"}:x));showToast(`Rejected`,"error");}} style={{background:"#FFEBEE",color:"#C62828",border:"none",borderRadius:7,padding:"5px 10px",fontSize:11,fontWeight:700,cursor:"pointer"}}>✕</button>
+              </div>
+              :<span style={{background:a.status==="approved"?"#E8F5E9":"#FFEBEE",color:a.status==="approved"?"#2E7D32":"#C62828",borderRadius:20,padding:"2px 9px",fontSize:11,fontWeight:700}}>{a.status}</span>
+            }
+          </div>
+        </div>
+      ))}
+      <div style={{fontWeight:700,fontSize:13,color:"#1B5E20",margin:"13px 0 6px"}}>💹 Update Market Prices</div>
+      <div style={{background:"#fff",borderRadius:12,overflow:"hidden",boxShadow:"0 2px 6px rgba(0,0,0,0.06)"}}>
+        {prices.map((p,i)=>(
+          <div key={p.crop} style={{display:"flex",alignItems:"center",padding:"9px 12px",borderBottom:i<prices.length-1?"1px solid #F0F0F0":"none",gap:8}}>
+            <span style={{fontSize:13,flex:1}}>{p.crop}</span>
+            <span style={{fontSize:11,color:p.trend.includes("+")?"#2E7D32":p.trend==="stable"?"#888":"#C62828",fontWeight:600}}>{p.trend}</span>
+            <div style={{display:"flex",alignItems:"center",gap:3}}><span style={{fontSize:11}}>₦</span><input type="number" value={p.price} onChange={e=>setPrices(prices.map((x,j)=>j===i?{...x,price:+e.target.value}:x))} style={{width:60,padding:"3px 5px",borderRadius:7,border:"2px solid #E0E0E0",fontSize:13,fontWeight:700}}/></div>
+          </div>
+        ))}
+      </div>
+      <button onClick={()=>showToast("✅ Market prices saved!")} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:11,padding:12,fontWeight:700,fontSize:14,cursor:"pointer",marginTop:8}}>💾 Save All Prices</button>
+    </div>
+  );
+}
+
+function Profile({user,setUser,profilePhoto,fileInputRef,logout,showToast}){
+  const [editing,setEditing]=useState(false);
+  const [form,setForm]=useState({name:user.name,phone:user.phone||"",state:user.state||"Lagos",farmName:user.farmName||"",farmSize:user.farmSize||""});
+  const save=()=>{const u={...user,...form};setUser(u);store.set("fc_user",u);setEditing(false);showToast("✅ Profile updated!");};
+  const refCode=(user.name.split(" ")[0].toUpperCase()+"FC"+(user.email.charCodeAt(0)*37%9000+1000)).slice(0,10);
+  return(
+    <div style={{padding:"22px 16px"}}>
+      <div style={{textAlign:"center",marginBottom:16}}>
+        <div style={{position:"relative",display:"inline-block"}}>
+          <Av photo={profilePhoto} name={user.name} size={86}/>
+          <button onClick={()=>fileInputRef.current?.click()} style={{position:"absolute",bottom:0,right:0,background:"#F9A825",border:"3px solid #fff",borderRadius:"50%",width:28,height:28,fontSize:13,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>📷</button>
+        </div>
+        <div style={{fontWeight:800,fontSize:18,marginTop:8,color:"#1B5E20"}}>{user.name}</div>
+        <div style={{fontSize:12,color:"#aaa",textTransform:"capitalize"}}>{user.role} • {user.state}</div>
+        <div style={{fontSize:11,color:"#ccc",marginTop:1}}>{user.email}</div>
+      </div>
+      {editing?(<div>
+        {[["Full Name","name","text"],["Phone","phone","tel"]].map(([ph,k,t])=>(
+          <input key={k} placeholder={ph} type={t} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #2E7D32",fontSize:14,marginBottom:8,boxSizing:"border-box"}}/>
+        ))}
+        <select value={form.state} onChange={e=>setForm({...form,state:e.target.value})} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #2E7D32",fontSize:14,marginBottom:8,background:"#fff",boxSizing:"border-box"}}>{STATES.map(s=><option key={s}>{s}</option>)}</select>
+        {user.role==="farmer"&&<input placeholder="Farm Name" value={form.farmName} onChange={e=>setForm({...form,farmName:e.target.value})} style={{width:"100%",padding:"11px",borderRadius:10,border:"2px solid #2E7D32",fontSize:14,marginBottom:8,boxSizing:"border-box"}}/>}
+        <div style={{display:"flex",gap:8}}><button onClick={save} style={{flex:1,background:"#2E7D32",color:"#fff",border:"none",borderRadius:11,padding:12,fontWeight:700,cursor:"pointer"}}>Save Changes</button><button onClick={()=>setEditing(false)} style={{flex:1,background:"#F5F5F5",color:"#333",border:"none",borderRadius:11,padding:12,fontWeight:700,cursor:"pointer"}}>Cancel</button></div>
+      </div>):(<div>
+        {[["📧","Email",user.email],["📱","Phone",user.phone||"Not set"],["📍","State",user.state],...(user.role==="farmer"?[["🌾","Farm",user.farmName||"Not set"],["📐","Size",user.farmSize?user.farmSize+" ha":"Not set"]]:[])]
+          .map(([icon,label,val])=>(
+          <div key={label} style={{background:"#fff",borderRadius:10,padding:"10px 12px",marginBottom:6,display:"flex",gap:8,alignItems:"center",boxShadow:"0 1px 4px rgba(0,0,0,0.05)"}}><span style={{fontSize:16}}>{icon}</span><div><div style={{fontSize:10,color:"#bbb"}}>{label}</div><div style={{fontWeight:600,fontSize:13}}>{val}</div></div></div>
+        ))}
+        <div style={{background:"#F1F8E9",borderRadius:10,padding:"10px 12px",marginBottom:6}}><div style={{fontSize:10,color:"#888"}}>🎁 Referral Code</div><div style={{fontWeight:800,fontSize:16,color:"#2E7D32",letterSpacing:2}}>{refCode}</div><div style={{fontSize:11,color:"#777",marginTop:1}}>Share to earn ₦500 bonus</div></div>
+        <button onClick={()=>setEditing(true)} style={{width:"100%",background:"#2E7D32",color:"#fff",border:"none",borderRadius:11,padding:12,fontWeight:700,fontSize:14,cursor:"pointer",marginBottom:8}}>✏️ Edit Profile</button>
+        <button onClick={logout} style={{width:"100%",background:"#FFEBEE",color:"#C62828",border:"none",borderRadius:11,padding:12,fontWeight:700,fontSize:14,cursor:"pointer"}}>🚪 Logout</button>
+      </div>)}
+    </div>
+  );
+}
+
+function Modal({title,onClose,children}){
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:500,display:"flex",alignItems:"flex-end"}}>
+      <div style={{background:"#fff",borderRadius:"22px 22px 0 0",width:"100%",maxWidth:430,margin:"0 auto",padding:"17px 15px 28px",maxHeight:"90vh",overflowY:"auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:13}}><div style={{fontWeight:800,fontSize:15}}>{title}</div><button onClick={onClose} style={{background:"#F5F5F5",border:"none",borderRadius:20,padding:"4px 10px",cursor:"pointer"}}>✕</button></div>
+        {children}
+      </div>
+    </div>
+  );
+}
